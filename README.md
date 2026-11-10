@@ -129,3 +129,9 @@ julia --startup-file=no --project=docs docs/make.jl
 
 The CI configuration also covers solver extensions, the pinned full domain
 environment, the self-contained power workflow, and the documentation build.
+
+## License
+
+NLPDiagnostics is licensed under the [MIT License](LICENSE).
+Third-party materials retain their respective licenses, including the notices
+provided alongside the test fixtures.
