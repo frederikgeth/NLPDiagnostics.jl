@@ -196,7 +196,8 @@ function _run_policy(
         label="$policy_name-replicate-$replicate-common-start",
     )
     get(transport, "available", false) === true || error(
-        "common-start transport is unavailable for $policy_name replicate $replicate",
+        "common-start transport is unavailable for $policy_name replicate " *
+        "$replicate: $(get(transport, "reason", "no reason recorded"))",
     )
     initial_evaluation = NLPDiagnostics.evaluate_numerical(
         JuMP.backend(BMOPFTools.opf_model(context)),

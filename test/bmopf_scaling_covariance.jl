@@ -1318,3 +1318,65 @@ end
         @test target_feasibility["tolerance_coverage_complete"]
     end
 end
+
+@testset "BMOPF objective-scaling layer keeps model objective semantics" begin
+    network = _bmopf_covariance_fixture()
+    network["voltage_source"]["source"]["cost"] = [4.0e-7]
+    runs = Dict{Symbol,Any}()
+    for mode in (:off, :auto)
+        context = BMOPFTools.build_opf_model(
+            deepcopy(network);
+            scaling_policy=BMOPFTools.OpfScaling(:si),
+            objective_scale=mode,
+        )
+        BMOPFTools.enforce_kcl!(context)
+        model = BMOPFTools.opf_model(context)
+        JuMP.set_silent(model)
+        run = NLPDiagnostics.ipopt_profile_with_iteration_trace!(
+            model; capture_points=true,
+        )
+        @test JuMP.termination_status(model) in
+            (MOI.LOCALLY_SOLVED, MOI.OPTIMAL)
+        postmortem = NLPDiagnostics.solver_postmortem(model)
+        @test postmortem.objective_value ≈ JuMP.objective_value(model)
+        runs[mode] = (; model, run, postmortem)
+    end
+    @test runs[:auto].postmortem.objective_value ≈
+          runs[:off].postmortem.objective_value rtol = 1.0e-6
+    unscaled_record = last(runs[:off].run.trace.records)
+    scaled_record = last(runs[:auto].run.trace.records)
+    @test unscaled_record.semantics.objective ==
+          NLPDiagnostics.OriginalModelCoordinates
+    @test !haskey(runs[:off].postmortem.metadata, "solver_objective_value")
+    # The start gradient is far below one, so the solver sees a rescaled
+    # objective; the trace says so and the postmortem keeps the solver value.
+    @test scaled_record.semantics.objective ==
+          NLPDiagnostics.SolverScaledCoordinates
+    @test scaled_record.objective > 1.0e3 * JuMP.objective_value(runs[:auto].model)
+    @test parse(Float64, runs[:auto].postmortem.metadata["solver_objective_value"]) ≈
+          scaled_record.objective
+    for mode in (:off, :auto)
+        codes = [finding.code for finding in runs[mode].run.result.result_report.findings]
+        @test !(:solver_result_objective_mismatch in codes)
+        @test !(:solver_iteration_objective_mismatch in codes)
+    end
+end
+
+@testset "BMOPF pinned-power equality rows have a residual scale" begin
+    network = _bmopf_volt_watt_covariance_fixture()
+    inverter = network["ibr"]["pv"]
+    delete!(inverter, "control_profile")
+    inverter["q_min"] = [0.0]
+    inverter["q_max"] = [0.0]
+    context = BMOPFTools.build_opf_model(
+        network; scaling_policy=BMOPFTools.OpfScaling(:si), add_objective=false,
+    )
+    evaluation = _bmopf_covariance_evaluation(context, "pinned-reactive-power")
+    scaling_map = NLPDiagnostics.bmopf_diagonal_scaling_map(context, evaluation)
+    @test any(
+        key -> occursin("ibr_q_equality", key),
+        scaling_map["map"].constraint_keys,
+    )
+    @test scaling_map["available"]
+    @test isempty(scaling_map["unsupported_constraint_rows"])
+end

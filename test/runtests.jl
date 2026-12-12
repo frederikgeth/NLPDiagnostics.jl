@@ -1355,6 +1355,29 @@ BMOPFTools.opf_object_keys(context::TestBMOPFContext; kind=nothing) = [
     @test length(findings(source_metadata_report, :bmopf_source_schema_device_semantics_loss)) == 1
     @test length(findings(source_metadata_report, :bmopf_source_schema_representational_loss)) == 1
     @test length(findings(source_metadata_report, :bmopf_source_schema_unclassified_loss)) == 1
+    @test source_metadata_report.metadata[:bmopf_source_schema_warning_code_counts] == "uncoded=4"
+    @test source_metadata_report.metadata[:bmopf_source_schema_warning_scope_counts] ==
+          "device=2,linecode=1,load=1"
+    # PowerIO 0.12 prefixes each warning with its diagnostic code and reports a
+    # field dropped from several elements without a component prefix.
+    coded_source_net = deepcopy(source_metadata_net)
+    coded_source_net["_meta"]["powerio_warnings"] = [
+        "EMIT.BMOPF.FIELD_DROPPED: linecode 4w: `units` has no place in the BMOPF schema; dropped from the output",
+        "EMIT.BMOPF.FIELD_DROPPED: `kv` has no place in the BMOPF schema; dropped from 3 elements",
+        "EMIT.BMOPF.FIELD_DROPPED: voltage source source: `model` has no place in the BMOPF schema; dropped from the output",
+        "EMIT.BMOPF.RECORD_DROPPED: linecode 4w: class is not represented in BMOPF; dropped from the output",
+    ]
+    coded_source_report = NLPDiagnostics.bmopf_source_schema_report(
+        TestBMOPFContext(model, coded_source_net, objects, nothing),
+    )
+    @test coded_source_report.metadata[:bmopf_source_schema_warning_code_counts] ==
+          "EMIT.BMOPF.FIELD_DROPPED=3,EMIT.BMOPF.RECORD_DROPPED=1"
+    @test coded_source_report.metadata[:bmopf_source_schema_warning_field_counts] ==
+          "kv=1,model=1,units=1,unknown=1"
+    @test coded_source_report.metadata[:bmopf_source_schema_warning_scope_counts] ==
+          "linecode=2,multiple=1,voltage source=1"
+    @test coded_source_report.metadata[:bmopf_source_schema_warning_impact_counts] ==
+          "device_semantics=1,physical_or_operating_point=1,representational=1,unknown=1"
     mapped_source_metadata_report = NLPDiagnostics.bmopf_source_schema_report(
         TestBMOPFContext(model, source_metadata_net, objects, nothing);
         mapped_fields = ["kv", "model", "mystery"],

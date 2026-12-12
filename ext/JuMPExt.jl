@@ -53,7 +53,58 @@ function NLPDiagnostics.solver_postmortem(model::JuMP.Model)
             "Original error: $(sprint(showerror, error))",
         ))
     end
-    return NLPDiagnostics.solver_postmortem(optimizer)
+    postmortem = NLPDiagnostics.solver_postmortem(optimizer)
+    return _model_objective_postmortem(model, postmortem)
+end
+
+# True when an optimizer layer sits between JuMP's bridges and the solver that
+# `JuMP.unsafe_backend` returns. Such a layer can rescale the objective, so
+# values read from the solver itself need not be those of the JuMP model.
+function _has_intermediate_optimizer_layer(model::JuMP.Model)
+    solver = try
+        JuMP.unsafe_backend(model)
+    catch
+        return false
+    end
+    current = JuMP.backend(model)
+    current isa JuMP.MOI.Utilities.CachingOptimizer && (current = current.optimizer)
+    current isa JuMP.MOI.Bridges.LazyBridgeOptimizer && (current = current.model)
+    return current !== solver
+end
+
+_solver_objective_coordinates(model::JuMP.Model) =
+    _has_intermediate_optimizer_layer(model) ?
+        NLPDiagnostics.SolverScaledCoordinates :
+        NLPDiagnostics.OriginalModelCoordinates
+
+# Report the JuMP model's objective when an optimizer layer makes the solver's
+# own objective differ from it; the solver's value is kept in the metadata.
+function _model_objective_postmortem(
+    model::JuMP.Model,
+    postmortem::NLPDiagnostics.SolverPostmortem,
+)
+    solver_value = postmortem.objective_value
+    (solver_value isa Real && _has_intermediate_optimizer_layer(model)) ||
+        return postmortem
+    model_value = try
+        JuMP.MOI.get(JuMP.backend(model), JuMP.MOI.ObjectiveValue())
+    catch
+        return postmortem
+    end
+    (model_value isa Real && isfinite(model_value)) || return postmortem
+    isapprox(model_value, solver_value; rtol = 1.0e-12, atol = 0.0) &&
+        return postmortem
+    metadata = copy(postmortem.metadata)
+    metadata["solver_objective_value"] = string(solver_value)
+    metadata["objective_value_source"] =
+        "JuMP model objective; an optimizer layer rescales the solver objective"
+    return NLPDiagnostics.SolverPostmortem(
+        postmortem.solver, postmortem.termination, postmortem.raw_status,
+        postmortem.iterations, Float64(model_value), postmortem.primal_residual,
+        postmortem.dual_residual, postmortem.complementarity,
+        postmortem.restoration_attempted, postmortem.restoration_succeeded,
+        metadata,
+    )
 end
 
 NLPDiagnostics.solver_result_point(model::JuMP.Model; kwargs...) =
@@ -79,17 +130,21 @@ NLPDiagnostics.solver_trace_physical_endpoint_data(
     JuMP.backend(model), run, map; kwargs...,
 )
 
-NLPDiagnostics.ipopt_iteration_trace_capture(model::JuMP.Model; kwargs...) =
-    NLPDiagnostics.ipopt_iteration_trace_capture(JuMP.backend(model); kwargs...)
+NLPDiagnostics.ipopt_iteration_trace_capture(
+    model::JuMP.Model;
+    objective_coordinates::NLPDiagnostics.SolverMetricCoordinates =
+        _solver_objective_coordinates(model),
+    kwargs...,
+) = NLPDiagnostics.ipopt_iteration_trace_capture(
+    JuMP.backend(model); objective_coordinates, kwargs...,
+)
 
 function NLPDiagnostics.ipopt_optimize_with_iteration_trace!(
     model::JuMP.Model;
     capture::NLPDiagnostics.IterationTraceCapture = NLPDiagnostics.IterationTraceCapture(),
     capture_points::Bool = false,
 )
-    NLPDiagnostics.ipopt_iteration_trace_capture(JuMP.backend(model);
-        capture, capture_points,
-    )
+    NLPDiagnostics.ipopt_iteration_trace_capture(model; capture, capture_points)
     JuMP.optimize!(model)
     return NLPDiagnostics.iteration_trace(capture)
 end
@@ -98,7 +153,9 @@ function NLPDiagnostics.madnlp_optimize_with_iteration_trace!(
     model::JuMP.Model;
     capture::NLPDiagnostics.IterationTraceCapture = NLPDiagnostics.IterationTraceCapture(),
 )
-    callback, capture = NLPDiagnostics.madnlp_iteration_trace_callback(; capture)
+    callback, capture = NLPDiagnostics.madnlp_iteration_trace_callback(;
+        capture, objective_coordinates = _solver_objective_coordinates(model),
+    )
     JuMP.set_optimizer_attribute(model, "intermediate_callback", callback)
     JuMP.optimize!(model)
     return NLPDiagnostics.iteration_trace(capture)

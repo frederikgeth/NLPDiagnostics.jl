@@ -104,11 +104,17 @@ uses only public MOI attributes. With `capture_points=true`, it additionally
 copies the callback primal vector through `CallbackVariablePrimal`; this is
 explicitly labeled as a captured point and is never reconstructed from log
 text. Call `iteration_trace(capture)` after `optimize!`.
+
+`objective_coordinates` labels the callback objective. The JuMP method sets it
+to `SolverScaledCoordinates` when an optimizer layer between JuMP and Ipopt
+may rescale the objective.
 """
 function NLPDiagnostics.ipopt_iteration_trace_capture(
     model::MOI.ModelLike;
     capture::NLPDiagnostics.IterationTraceCapture = NLPDiagnostics.IterationTraceCapture(),
     capture_points::Bool = false,
+    objective_coordinates::NLPDiagnostics.SolverMetricCoordinates =
+        NLPDiagnostics.OriginalModelCoordinates,
 )
     variables = capture_points ? MOI.get(model, MOI.ListOfVariableIndices()) : MOI.VariableIndex[]
     callback = function(
@@ -141,7 +147,7 @@ function NLPDiagnostics.ipopt_iteration_trace_capture(
             dual_step = alpha_du,
             line_search_trials = Int(ls_trials),
             semantics = NLPDiagnostics.SolverIterationMetricSemantics(
-                objective = NLPDiagnostics.OriginalModelCoordinates,
+                objective = objective_coordinates,
                 primal_infeasibility = NLPDiagnostics.SolverScaledCoordinates,
                 dual_infeasibility = NLPDiagnostics.SolverScaledCoordinates,
                 barrier_parameter = NLPDiagnostics.SolverDefinedCoordinates,

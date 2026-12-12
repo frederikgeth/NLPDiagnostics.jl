@@ -1424,7 +1424,8 @@ function _bmopf_constraint_physical_scale(context, key)
         scale = _bmopf_dc_power_scale(context)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:power)
     elseif family in (:dc_bus_voltage_ln_lower, :dc_bus_voltage_ln_upper,
-                      :dc_bus_voltage_ll_lower, :dc_bus_voltage_ll_upper)
+                      :dc_bus_voltage_ll_lower, :dc_bus_voltage_ll_upper,
+                      :dc_bus_voltage_ln_equality, :dc_bus_voltage_ll_equality)
         bus = _bmopf_index_bus(index)
         scale = isnothing(bus) ? nothing : _bmopf_dc_voltage_scale(context, bus)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:dc_voltage)
@@ -1529,8 +1530,11 @@ function _bmopf_constraint_physical_scale(context, key)
         bus = _bmopf_component_bus(network, "load", _bmopf_index_id(index))
         scale = isnothing(bus) ? nothing : _bmopf_ac_voltage_scale(context, bus)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:voltage)
+    # BMOPFTools stamps a static minimum equal to its maximum as one
+    # `*_equality` row; it has the residual scale of the bound pair it replaces.
     elseif family in (:generator_p_lower, :generator_p_upper,
-                      :generator_q_lower, :generator_q_upper)
+                      :generator_q_lower, :generator_q_upper,
+                      :generator_p_equality, :generator_q_equality)
         bus = _bmopf_component_bus(network, "generator", _bmopf_index_id(index))
         scale = isnothing(bus) ? nothing : _bmopf_power_base(context, bus)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:power)
@@ -1542,7 +1546,8 @@ function _bmopf_constraint_physical_scale(context, key)
     elseif family in (:ibr_p_lower, :ibr_p_upper, :ibr_q_lower, :ibr_q_upper,
                       :ibr_power_factor, :ibr_p_volt_watt, :ibr_q_volt_var,
                       :ibr_power_link_p, :ibr_power_link_q,
-                      :ibr_dc_power_lower, :ibr_dc_power_upper)
+                      :ibr_dc_power_lower, :ibr_dc_power_upper,
+                      :ibr_p_equality, :ibr_q_equality, :ibr_dc_power_equality)
         bus = _bmopf_component_bus(network, "ibr", _bmopf_index_id(index))
         scale = isnothing(bus) ? nothing : _bmopf_power_base(context, bus)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:power)
@@ -5980,6 +5985,33 @@ function _bmopf_source_schema_warning_policy(field::AbstractString)
     return (impact = "unknown", status = "unclassified_drop", blocking = true)
 end
 
+"""
+Split a PowerIO warning into its diagnostic code and message. PowerIO 0.12
+writes `CODE: message` (for example `EMIT.BMOPF.FIELD_DROPPED: load d12: ...`);
+earlier releases wrote the message alone, which gets the code `uncoded`.
+"""
+function _bmopf_source_schema_warning_parts(raw_message)
+    text = strip(string(raw_message))
+    code_match = match(r"^([A-Z][A-Z0-9_]*(?:\.[A-Z0-9_]+)+):\s*(.*)$"s, text)
+    isnothing(code_match) && return ("uncoded", String(text))
+    return (String(code_match.captures[1]), String(code_match.captures[2]))
+end
+
+"""
+Return the component class a warning message names before its first colon
+(`load d12: ...` gives `load`, `voltage source source: ...` gives
+`voltage source`). A message about several elements has no such prefix and
+gives `multiple`.
+"""
+function _bmopf_source_schema_warning_scope(message::AbstractString)
+    prefix_match = match(r"^([^:`]+):", message)
+    isnothing(prefix_match) && return occursin('`', message) ? "multiple" : "unknown"
+    tokens = split(strip(prefix_match.captures[1]))
+    isempty(tokens) && return "unknown"
+    length(tokens) == 1 && return String(only(tokens))
+    return join(tokens[1:end-1], " ")
+end
+
 function _bmopf_source_schema_count_string(values::AbstractVector{<:AbstractString})
     counts = Dict{String,Int}()
     for value in values
@@ -6153,17 +6185,19 @@ function _bmopf_source_schema_report(
                                 get(behavior_contract, :load_voltage_behavior, Any[]))
     behavior_observations = behavior_observations isa AbstractVector ? behavior_observations : Any[]
 
+    codes = String[]
     fields = String[]
     scopes = String[]
     impacts = String[]
     statuses = String[]
     blocking = Bool[]
-    for message in warnings
+    for raw_message in warnings
+        code, message = _bmopf_source_schema_warning_parts(raw_message)
         field_match = match(r"`([^`]+)`", message)
         field = isnothing(field_match) ? "unknown" : String(field_match.captures[1])
-        scope_tokens = split(strip(message))
-        scope = isempty(scope_tokens) ? "unknown" : replace(String(first(scope_tokens)), ":" => "")
+        scope = _bmopf_source_schema_warning_scope(message)
         policy = _bmopf_source_schema_warning_policy(field)
+        push!(codes, code)
         push!(fields, field)
         push!(scopes, scope)
         push!(impacts, policy.impact)
@@ -6237,6 +6271,8 @@ function _bmopf_source_schema_report(
     report.metadata[:bmopf_source_schema_behavior_eligible_candidate_count] = string(
         get(behavior_contract, "eligible_candidate_count",
             get(behavior_contract, :eligible_candidate_count, 0)))
+    report.metadata[:bmopf_source_schema_warning_codes] = join(unique(codes), ",")
+    report.metadata[:bmopf_source_schema_warning_code_counts] = _bmopf_source_schema_count_string(codes)
     report.metadata[:bmopf_source_schema_warning_fields] = join(unique(fields), ",")
     report.metadata[:bmopf_source_schema_warning_scopes] = join(unique(scopes), ",")
     report.metadata[:bmopf_source_schema_warning_impacts] = join(unique(impacts), ",")
