@@ -1380,3 +1380,96 @@ end
     @test scaling_map["available"]
     @test isempty(scaling_map["unsupported_constraint_rows"])
 end
+
+@testset "BMOPF residual scales for newer constraint families" begin
+    policies = (
+        BMOPFTools.OpfScaling(:si),
+        BMOPFTools.OpfScaling(:classic; power_base=1.0e6),
+    )
+    function scaling_map_for(network, policy; kwargs...)
+        context = BMOPFTools.build_opf_model(
+            deepcopy(network); scaling_policy=policy, add_objective=false,
+            kwargs...,
+        )
+        evaluation = _bmopf_covariance_evaluation(context, "family-scale")
+        return NLPDiagnostics.bmopf_diagonal_scaling_map(context, evaluation)
+    end
+    function complete_map_with(network, families; kwargs...)
+        for policy in policies
+            scaling_map = scaling_map_for(network, policy; kwargs...)
+            @test scaling_map["available"]
+            @test isempty(scaling_map["unsupported_constraint_rows"])
+            @test isempty(scaling_map["unsupported_variables"])
+            keys = scaling_map["available"] ?
+                scaling_map["map"].constraint_keys : String[]
+            for family in families
+                @test any(key -> occursin(":$family:", key), keys)
+            end
+        end
+    end
+
+    minimum_pf = _bmopf_volt_watt_covariance_fixture()
+    inverter = minimum_pf["ibr"]["pv"]
+    delete!(inverter, "control_profile")
+    inverter["p_min"] = [0.0]
+    inverter["p_max"] = [8000.0]
+    request = Dict{String,Any}(
+        "pf_min" => 0.9, "direction" => "generation", "scope" => "per_coil",
+    )
+    minimum_pf["extras"] = Dict{String,Any}("bmopftools" => Dict{String,Any}(
+        "minimum_power_factor" => Dict{String,Any}(
+            "schema" => "bmopftools.minimum_power_factor/v1",
+            "ibr" => Dict{String,Any}("pv" => request),
+        ),
+    ))
+    complete_map_with(minimum_pf, (
+        "ibr_minimum_pf_generation", "ibr_minimum_pf_lower",
+        "ibr_minimum_pf_upper",
+    ))
+    request["pf_min"] = 1.0
+    complete_map_with(minimum_pf, ("ibr_minimum_pf_equality",))
+
+    complete_map_with(
+        _bmopf_zone_local_acdc_fixture(; droop=true),
+        ("dc_converter_droop_hull_lower", "dc_converter_droop_hull_upper");
+        droop_encoding=:convex_hull,
+    )
+
+    impedance_load = _bmopf_covariance_fixture()
+    impedance_load["load"]["load"]["model"] = "constant_impedance"
+    impedance_load["load"]["load"]["v_nom"] = [1000.0]
+    complete_map_with(impedance_load, (
+        "load_impedance_current_real", "load_impedance_current_imag",
+    ))
+
+    zip_load = _bmopf_covariance_fixture()
+    load = zip_load["load"]["load"]
+    load["model"] = "zip"
+    load["v_nom"] = [1000.0]
+    for prefix in ("alpha", "beta")
+        load["$(prefix)_z"] = [0.3]
+        load["$(prefix)_i"] = [0.3]
+        load["$(prefix)_p"] = [0.4]
+    end
+    complete_map_with(zip_load, ("load_log_voltage_definition",))
+
+    # A free wye-delta tap adds the reciprocal row `n*(1/n) == 1`. BMOPFTools
+    # registers that row but not the auxiliary `1/n` variable or its bounds, so
+    # the map stays unavailable; the reciprocal row itself must have a scale.
+    free_tap = _bmopf_transformer_chain_initialization_fixture()
+    transformer = free_tap["transformer"]["wye_delta"]["yd"]
+    transformer["tap"] = 1.0
+    transformer["tap_min"] = 0.9
+    transformer["tap_max"] = 1.1
+    for policy in policies
+        scaling_map = scaling_map_for(free_tap, policy)
+        @test all(
+            row -> row["reason"] == "no public BMOPFTools constraint key",
+            scaling_map["unsupported_constraint_rows"],
+        )
+        @test all(
+            entry -> entry["reason"] == "no public BMOPFTools variable key",
+            scaling_map["unsupported_variables"],
+        )
+    end
+end

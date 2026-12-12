@@ -1326,7 +1326,8 @@ function _bmopf_variable_physical_scale(context, key)
         bus = _bmopf_component_bus(network, "load", _bmopf_index_id(index))
         scale = isnothing(bus) ? nothing : _bmopf_ac_voltage_scale(context, bus)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:voltage)
-    elseif family == :tap
+    elseif family in (:tap, :load_log_voltage_magnitude)
+        # A tap ratio and `log(|dV|/V_nom)` are ratios in every scaling policy.
         return (scale=1.0, quantity=:dimensionless)
     elseif family == :v_dc
         bus = _bmopf_index_bus(index)
@@ -1415,7 +1416,11 @@ function _bmopf_constraint_physical_scale(context, key)
         # Udc*Idc - (S_ac/S_dc)*Pac = 0.
         scale = _bmopf_dc_power_scale(context)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:power)
-    elseif family == :dc_converter_droop
+    # The droop hull rows `P_ac - a*U <= b` are in the same AC power
+    # coordinate as the droop law they relax.
+    elseif family in (:dc_converter_droop, :dc_converter_droop_hull_equality,
+                      :dc_converter_droop_hull_lower,
+                      :dc_converter_droop_hull_upper)
         bus = _bmopf_component_bus(
             network, "ibr", _bmopf_index_id(index); field="bus")
         scale = isnothing(bus) ? nothing : _bmopf_power_base(context, bus)
@@ -1514,6 +1519,16 @@ function _bmopf_constraint_physical_scale(context, key)
         bus = _bmopf_index_bus(index)
         scale = isnothing(bus) ? nothing : _bmopf_ac_voltage_scale(context, bus)
         return isnothing(scale) ? nothing : (scale=scale^2, quantity=:voltage_squared)
+    elseif family in (:load_impedance_current_real,
+                      :load_impedance_current_imag)
+        # Constant-impedance load law `I == Y*dV`, written in current.
+        bus = _bmopf_component_bus(network, "load", _bmopf_index_id(index))
+        scale = isnothing(bus) ? nothing : _bmopf_current_base(context, bus)
+        return isnothing(scale) ? nothing : (scale=scale, quantity=:current)
+    elseif family in (:load_log_voltage_definition, :transformer_tap_reciprocal)
+        # `|dV/ref|^2 == exp(2(l - l0))` and `n*(1/n) == 1` are written in
+        # ratios, so the residual has no physical unit in any scaling policy.
+        return (scale=1.0, quantity=:dimensionless)
     elseif family in (:load_power_real, :load_power_imag)
         bus = _bmopf_component_bus(network, "load", _bmopf_index_id(index))
         scale = isnothing(bus) ? nothing : _bmopf_power_base(context, bus)
@@ -1547,7 +1562,11 @@ function _bmopf_constraint_physical_scale(context, key)
                       :ibr_power_factor, :ibr_p_volt_watt, :ibr_q_volt_var,
                       :ibr_power_link_p, :ibr_power_link_q,
                       :ibr_dc_power_lower, :ibr_dc_power_upper,
-                      :ibr_p_equality, :ibr_q_equality, :ibr_dc_power_equality)
+                      :ibr_p_equality, :ibr_q_equality, :ibr_dc_power_equality,
+                      # Minimum power factor: `P >= 0`, `Q == 0`, or the
+                      # wedge `+-pf*Q <= sin(phi)*P`, all in power.
+                      :ibr_minimum_pf_generation, :ibr_minimum_pf_equality,
+                      :ibr_minimum_pf_lower, :ibr_minimum_pf_upper)
         bus = _bmopf_component_bus(network, "ibr", _bmopf_index_id(index))
         scale = isnothing(bus) ? nothing : _bmopf_power_base(context, bus)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:power)
