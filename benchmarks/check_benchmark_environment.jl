@@ -8,7 +8,7 @@ using .NLPDiagnosticsBenchmarkCommon: json_text
 
 const _REQUIRED = ["NLPDiagnostics", "JuMP", "Ipopt", "BMOPFTools"]
 const _OPTIONAL = ["PowerModels", "MadNLP", "PowerIO"]
-const _PINNED_BMOPF_REVISION = "b5e050dff579c9a0c3e69c1e1ad11d0b748f2482"
+const _PINNED_BMOPF_REVISION = "0a003d62b7e50c23df08a89f310914775ff6dadf"
 
 function _powerio_abi_record()
     override = get(ENV, "POWERIO_CAPI", nothing)

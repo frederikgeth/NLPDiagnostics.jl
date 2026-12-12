@@ -17,7 +17,7 @@ CI has five explicit lanes:
    callback extensions loaded.
 3. **Full extensions** uses Julia 1.12.6 and the checked-in full-extension
    Project/Manifest, with BMOPFTools pinned to commit
-   `b5e050dff579c9a0c3e69c1e1ad11d0b748f2482` and PowerIO 0.11.1. A preflight
+   `0a003d62b7e50c23df08a89f310914775ff6dadf` and PowerIO 0.12.5. A preflight
    rejects unloadable packages or a changed dependency checkout before the suite.
 4. **Power workflow** uses the pinned pilot environment and
    `test/power_workflow_runtests.jl`. It rebuilds checked-in inputs without saved

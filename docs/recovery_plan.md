@@ -9,7 +9,7 @@ contract reasons. New self-contained regression and CLI tests use checked-in
 inputs; the original frozen implementations and failed evaluations are retained.
 
 The full-extension environment now pins Julia 1.12.6, BMOPFTools commit
-`b5e050dff579c9a0c3e69c1e1ad11d0b748f2482`, PowerIO 0.11.1, and the resolved
+`0a003d62b7e50c23df08a89f310914775ff6dadf`, PowerIO 0.12.5, and the resolved
 dependency graph. CI has a separate power-workflow lane. The environment preflight
 checks package loadability and dependency source identity. Rank summary schema v3
 uses per-record, class-specific backend accounting and withdraws the unsupported

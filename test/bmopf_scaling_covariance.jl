@@ -902,7 +902,9 @@ end
                     key -> occursin("xf_", key) && occursin("_bound:", key),
                     scaling_map["map"].constraint_keys,
                 )
-                @test current_box_rows == (explicit_t_model ? 16 : 0)
+                # Five terminal currents (two HV, three LV), real and
+                # imaginary, each with a lower and an upper bound row.
+                @test current_box_rows == 20
             end
 
             report =

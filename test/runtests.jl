@@ -1120,16 +1120,44 @@ BMOPFTools.opf_object_keys(context::TestBMOPFContext; kind=nothing) = [
     shifted_complex_map = only(NLPDiagnostics.bmopf_terminal_complex_constitutive_maps(transformer_context))
     @test maximum(abs, shifted_complex_map.matrix[1:2, 7:8]) > 0.0
     delete!(transformer_net["transformer"]["wye_delta"]["tx"], "phase_shift_degrees")
-    passive_current_maps = NLPDiagnostics.bmopf_passive_network_current_maps(transformer_context)
+    # BMOPFTools.ybus_passive validates the network, so the passive-map checks use
+    # a physically complete single-phase unit instead of the port-only fixture.
+    rejected_passive_report = NLPDiagnostics.bmopf_passive_network_current_map_report(transformer_context)
+    @test length(findings(rejected_passive_report, :bmopf_passive_network_map_unavailable)) == 1
+    @test occursin("BMOPFTools.ybus_passive rejected",
+                   rejected_passive_report.metadata[:bmopf_passive_network_current_map_reason])
+    @test !isempty(rejected_passive_report.metadata[:bmopf_passive_network_current_map_error])
+    passive_net = Dict{String,Any}(
+        "bus" => Dict{String,Any}(
+            "high" => Dict{String,Any}("terminal_names" => ["a", "b"]),
+            "low" => Dict{String,Any}("terminal_names" => ["a", "b"]),
+        ),
+        "transformer" => Dict{String,Any}(
+            "single_phase" => Dict{String,Any}(
+                "tx" => Dict{String,Any}(
+                    "bus_from" => "high", "bus_to" => "low",
+                    "terminal_map_from" => ["a", "b"],
+                    "terminal_map_to" => ["a", "b"],
+                    "v_nom_from" => 12_470.0, "v_nom_to" => 480.0,
+                    "s_rating" => 100_000.0,
+                    "r_series_from" => 0.1, "x_series_from" => 0.4,
+                ),
+            ),
+        ),
+    )
+    passive_context = TestBMOPFContext(
+        transformer_model, passive_net, transformer_objects, nothing,
+    )
+    passive_current_maps = NLPDiagnostics.bmopf_passive_network_current_maps(passive_context)
     @test length(passive_current_maps) == 1
     @test passive_current_maps[1].metadata["map_role"] == "passive_network_current"
     @test size(passive_current_maps[1].matrix, 1) == size(passive_current_maps[1].matrix, 2)
-    passive_map_report = NLPDiagnostics.bmopf_passive_network_current_map_report(transformer_context)
+    passive_map_report = NLPDiagnostics.bmopf_passive_network_current_map_report(passive_context)
     @test isempty(passive_map_report.findings)
     @test passive_map_report.metadata[:bmopf_passive_network_current_map_available] == "true"
     @test isempty(NLPDiagnostics.report_data(passive_map_report)["unavailable_reasons"])
     pu_transformer_context = TestBMOPFContext(
-        transformer_model, transformer_net, transformer_objects,
+        transformer_model, passive_net, transformer_objects,
         (v_base = Dict("high" => 100.0, "low" => 10.0),
          i_base = Dict("high" => 10.0, "low" => 1.0)),
     )

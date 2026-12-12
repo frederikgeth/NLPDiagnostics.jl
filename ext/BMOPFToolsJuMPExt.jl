@@ -7976,6 +7976,17 @@ function _bmopf_terminal_complex_constitutive_map_report(context)
     return report
 end
 
+"""Return the error text when BMOPFTools refuses to build the passive Ybus, else `nothing`."""
+function _bmopf_passive_ybus_error(context)
+    try
+        BMOPFTools.ybus_passive(BMOPFTools.opf_network(context))
+        return nothing
+    catch exception
+        exception isa InterruptException && rethrow()
+        return sprint(showerror, exception)
+    end
+end
+
 """Build a real-block passive-network current map from BMOPFTools' public Ybus."""
 function _bmopf_build_passive_network_current_maps(context; basis::Symbol = :si)
     basis in (:si, :model, :pu) || throw(ArgumentError("basis must be :si, :model, or :pu"))
@@ -7983,7 +7994,8 @@ function _bmopf_build_passive_network_current_maps(context; basis::Symbol = :si)
     network = BMOPFTools.opf_network(context)
     ybus = try
         BMOPFTools.ybus_passive(network)
-    catch
+    catch exception
+        exception isa InterruptException && rethrow()
         return NLPDiagnostics.PortConstitutiveMap{Float64}[]
     end
     n = length(ybus.nodes)
@@ -8094,10 +8106,16 @@ function _bmopf_passive_network_current_map_report(context; basis::Symbol = :si)
             suggested_actions = ["Declare finite positive public voltage and current bases for every Ybus node, or request basis=:si and retain the unit conversion boundary."],
         ))
     else
+        ybus_error = _bmopf_passive_ybus_error(context)
+        unavailable_text = isnothing(ybus_error) ?
+            "BMOPFTools did not provide a nonempty passive Ybus map for this staged context" :
+            "BMOPFTools.ybus_passive rejected the network of this staged context: $ybus_error"
+        isnothing(ybus_error) ||
+            (report.metadata[:bmopf_passive_network_current_map_error] = ybus_error)
         typed_reason = NLPDiagnostics.unavailable_reason(
             (
                 available = false,
-                reason = "BMOPFTools did not provide a nonempty passive Ybus map for this staged context",
+                reason = unavailable_text,
             );
             code = :bmopf_passive_network_map_unavailable,
             category = :capability,
@@ -8110,9 +8128,11 @@ function _bmopf_passive_network_current_map_report(context; basis::Symbol = :si)
             domain = NLPDiagnostics.RepresentationalIssue,
             basis = NLPDiagnostics.StructuralProof,
             confidence = NLPDiagnostics.ConfidenceCertain,
-            observation = "BMOPFTools did not provide a nonempty passive Ybus map for this staged context.",
+            observation = unavailable_text * ".",
             why_it_matters = "No passive current-from-voltage conclusion is available; nonlinear device current laws remain outside this generic map.",
-            suggested_actions = ["Inspect the public network schema and model lifecycle before interpreting missing passive current evidence."],
+            suggested_actions = [isnothing(ybus_error) ?
+                "Inspect the public network schema and model lifecycle before interpreting missing passive current evidence." :
+                "Correct the network data BMOPFTools.ybus_passive rejected, then rebuild the staged context."],
         ))
     end
     return report
