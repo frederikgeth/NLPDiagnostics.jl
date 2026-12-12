@@ -95,6 +95,7 @@ end
 
 mutable struct _MadNLPTraceCallback <: MadNLP.AbstractUserCallback
     capture::NLPDiagnostics.IterationTraceCapture
+    objective_coordinates::NLPDiagnostics.SolverMetricCoordinates
 end
 
 function (callback::_MadNLPTraceCallback)(solver, mode::MadNLP.AbstractUserCallbackStatus)
@@ -139,7 +140,7 @@ function (callback::_MadNLPTraceCallback)(solver, mode::MadNLP.AbstractUserCallb
             "hessian_evaluation_count_cumulative" => Int(counters.lag_hess_cnt),
         ),
         semantics = NLPDiagnostics.SolverIterationMetricSemantics(
-            objective = NLPDiagnostics.OriginalModelCoordinates,
+            objective = callback.objective_coordinates,
             primal_infeasibility = NLPDiagnostics.SolverDefinedCoordinates,
             dual_infeasibility = NLPDiagnostics.SolverDefinedCoordinates,
             complementarity = NLPDiagnostics.SolverDefinedCoordinates,
@@ -162,8 +163,10 @@ captures iteration metrics only and never fabricates `EvaluationPoint`s.
 """
 function NLPDiagnostics.madnlp_iteration_trace_callback(
     ; capture::NLPDiagnostics.IterationTraceCapture = NLPDiagnostics.IterationTraceCapture(),
+    objective_coordinates::NLPDiagnostics.SolverMetricCoordinates =
+        NLPDiagnostics.OriginalModelCoordinates,
 )
-    callback = _MadNLPTraceCallback(capture)
+    callback = _MadNLPTraceCallback(capture, objective_coordinates)
     return callback, capture
 end
 

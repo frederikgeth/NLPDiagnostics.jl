@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: frederikgeth/BMOPFTools.jl
-          ref: b5e050dff579c9a0c3e69c1e1ad11d0b748f2482
+          ref: 0a003d62b7e50c23df08a89f310914775ff6dadf
           path: .ci/BMOPFTools
       - uses: julia-actions/setup-julia@v2
         with:

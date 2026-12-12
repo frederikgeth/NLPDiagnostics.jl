@@ -929,6 +929,15 @@ operates on the actual optimizer: call it after `optimize!`, or after JuMP has
 attached the optimizer. An unattached or unsupported optimizer produces an
 explicit error rather than a guessed postmortem.
 
+An optimizer layer between JuMP and the solver can rescale the objective; the
+objective-scaling layer BMOPFTools installs by default is one. When such a
+layer is present and the solver's objective differs from the JuMP model's,
+`solver_postmortem(jump_model)` reports the model objective and keeps the
+solver's value in `metadata["solver_objective_value"]`. Iteration traces
+captured through the JuMP methods then label their objective
+`SolverScaledCoordinates` instead of `OriginalModelCoordinates`, and
+`solver_iteration_objective_mismatch` is not raised for those records.
+
 For live iteration evidence, `ipopt_iteration_trace_capture(model;
 capture_points=false)` installs Ipopt's public `CallbackFunction` intermediate
 callback and returns an `IterationTraceCapture`. Each callback row records

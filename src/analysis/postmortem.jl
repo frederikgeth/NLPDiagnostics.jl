@@ -2909,7 +2909,10 @@ function analyze_iteration_points(
             push!(objective_trace, (binding, numeric_objective))
             smaller_objective = min(abs(binding.record.objective), abs(numeric_objective))
             larger_objective = max(abs(binding.record.objective), abs(numeric_objective))
-            if larger_objective > 0 &&
+            # A record that declares a solver-scaled objective is not
+            # expected to match the model objective.
+            if binding.record.semantics.objective != SolverScaledCoordinates &&
+               larger_objective > 0 &&
                (smaller_objective == 0 ||
                 larger_objective / smaller_objective > objective_agreement_factor)
                 push!(report, Finding(:solver_iteration_objective_mismatch;

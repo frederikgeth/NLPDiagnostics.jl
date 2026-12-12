@@ -1120,16 +1120,44 @@ BMOPFTools.opf_object_keys(context::TestBMOPFContext; kind=nothing) = [
     shifted_complex_map = only(NLPDiagnostics.bmopf_terminal_complex_constitutive_maps(transformer_context))
     @test maximum(abs, shifted_complex_map.matrix[1:2, 7:8]) > 0.0
     delete!(transformer_net["transformer"]["wye_delta"]["tx"], "phase_shift_degrees")
-    passive_current_maps = NLPDiagnostics.bmopf_passive_network_current_maps(transformer_context)
+    # BMOPFTools.ybus_passive validates the network, so the passive-map checks use
+    # a physically complete single-phase unit instead of the port-only fixture.
+    rejected_passive_report = NLPDiagnostics.bmopf_passive_network_current_map_report(transformer_context)
+    @test length(findings(rejected_passive_report, :bmopf_passive_network_map_unavailable)) == 1
+    @test occursin("BMOPFTools.ybus_passive rejected",
+                   rejected_passive_report.metadata[:bmopf_passive_network_current_map_reason])
+    @test !isempty(rejected_passive_report.metadata[:bmopf_passive_network_current_map_error])
+    passive_net = Dict{String,Any}(
+        "bus" => Dict{String,Any}(
+            "high" => Dict{String,Any}("terminal_names" => ["a", "b"]),
+            "low" => Dict{String,Any}("terminal_names" => ["a", "b"]),
+        ),
+        "transformer" => Dict{String,Any}(
+            "single_phase" => Dict{String,Any}(
+                "tx" => Dict{String,Any}(
+                    "bus_from" => "high", "bus_to" => "low",
+                    "terminal_map_from" => ["a", "b"],
+                    "terminal_map_to" => ["a", "b"],
+                    "v_nom_from" => 12_470.0, "v_nom_to" => 480.0,
+                    "s_rating" => 100_000.0,
+                    "r_series_from" => 0.1, "x_series_from" => 0.4,
+                ),
+            ),
+        ),
+    )
+    passive_context = TestBMOPFContext(
+        transformer_model, passive_net, transformer_objects, nothing,
+    )
+    passive_current_maps = NLPDiagnostics.bmopf_passive_network_current_maps(passive_context)
     @test length(passive_current_maps) == 1
     @test passive_current_maps[1].metadata["map_role"] == "passive_network_current"
     @test size(passive_current_maps[1].matrix, 1) == size(passive_current_maps[1].matrix, 2)
-    passive_map_report = NLPDiagnostics.bmopf_passive_network_current_map_report(transformer_context)
+    passive_map_report = NLPDiagnostics.bmopf_passive_network_current_map_report(passive_context)
     @test isempty(passive_map_report.findings)
     @test passive_map_report.metadata[:bmopf_passive_network_current_map_available] == "true"
     @test isempty(NLPDiagnostics.report_data(passive_map_report)["unavailable_reasons"])
     pu_transformer_context = TestBMOPFContext(
-        transformer_model, transformer_net, transformer_objects,
+        transformer_model, passive_net, transformer_objects,
         (v_base = Dict("high" => 100.0, "low" => 10.0),
          i_base = Dict("high" => 10.0, "low" => 1.0)),
     )
@@ -1327,6 +1355,29 @@ BMOPFTools.opf_object_keys(context::TestBMOPFContext; kind=nothing) = [
     @test length(findings(source_metadata_report, :bmopf_source_schema_device_semantics_loss)) == 1
     @test length(findings(source_metadata_report, :bmopf_source_schema_representational_loss)) == 1
     @test length(findings(source_metadata_report, :bmopf_source_schema_unclassified_loss)) == 1
+    @test source_metadata_report.metadata[:bmopf_source_schema_warning_code_counts] == "uncoded=4"
+    @test source_metadata_report.metadata[:bmopf_source_schema_warning_scope_counts] ==
+          "device=2,linecode=1,load=1"
+    # PowerIO 0.12 prefixes each warning with its diagnostic code and reports a
+    # field dropped from several elements without a component prefix.
+    coded_source_net = deepcopy(source_metadata_net)
+    coded_source_net["_meta"]["powerio_warnings"] = [
+        "EMIT.BMOPF.FIELD_DROPPED: linecode 4w: `units` has no place in the BMOPF schema; dropped from the output",
+        "EMIT.BMOPF.FIELD_DROPPED: `kv` has no place in the BMOPF schema; dropped from 3 elements",
+        "EMIT.BMOPF.FIELD_DROPPED: voltage source source: `model` has no place in the BMOPF schema; dropped from the output",
+        "EMIT.BMOPF.RECORD_DROPPED: linecode 4w: class is not represented in BMOPF; dropped from the output",
+    ]
+    coded_source_report = NLPDiagnostics.bmopf_source_schema_report(
+        TestBMOPFContext(model, coded_source_net, objects, nothing),
+    )
+    @test coded_source_report.metadata[:bmopf_source_schema_warning_code_counts] ==
+          "EMIT.BMOPF.FIELD_DROPPED=3,EMIT.BMOPF.RECORD_DROPPED=1"
+    @test coded_source_report.metadata[:bmopf_source_schema_warning_field_counts] ==
+          "kv=1,model=1,units=1,unknown=1"
+    @test coded_source_report.metadata[:bmopf_source_schema_warning_scope_counts] ==
+          "linecode=2,multiple=1,voltage source=1"
+    @test coded_source_report.metadata[:bmopf_source_schema_warning_impact_counts] ==
+          "device_semantics=1,physical_or_operating_point=1,representational=1,unknown=1"
     mapped_source_metadata_report = NLPDiagnostics.bmopf_source_schema_report(
         TestBMOPFContext(model, source_metadata_net, objects, nothing);
         mapped_fields = ["kv", "model", "mystery"],

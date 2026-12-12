@@ -1,7 +1,7 @@
 # Reproducible full-extension regressions
 
 This environment pins Julia 1.12.6, direct dependency versions, and the complete
-resolved dependency graph. In particular, PowerIO 0.11.1 matches the selected
+resolved dependency graph. In particular, PowerIO 0.12.5 matches the selected
 BMOPFTools checkout. NLPDiagnostics uses the current repository via a relative
 path; BMOPFTools uses `.ci/BMOPFTools` via a relative path.
 
@@ -9,7 +9,7 @@ From the repository root, on a fresh checkout:
 
 ```sh
 git clone https://github.com/frederikgeth/BMOPFTools.jl.git .ci/BMOPFTools
-git -C .ci/BMOPFTools checkout b5e050dff579c9a0c3e69c1e1ad11d0b748f2482
+git -C .ci/BMOPFTools checkout 0a003d62b7e50c23df08a89f310914775ff6dadf
 julia --startup-file=no --project=benchmarks/environments/full_extensions -e 'using Pkg; Pkg.instantiate()'
 julia --startup-file=no --project=benchmarks/environments/full_extensions benchmarks/check_benchmark_environment.jl
 julia --startup-file=no --project=benchmarks/environments/full_extensions test/runtests.jl

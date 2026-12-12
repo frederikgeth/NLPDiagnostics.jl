@@ -269,7 +269,7 @@ function _campaign_for_stratum(
                 private_runs[(reference_policy, replicate)],
                 policy_name,
                 replicate,
-                private_runs[(policy_name, replicate)],
+                private_runs[(policy_name, replicate)];
                 endpoint_absolute_tolerance=endpoint_absolute_tolerance,
                 endpoint_relative_tolerance=endpoint_relative_tolerance,
                 max_dense_entries,

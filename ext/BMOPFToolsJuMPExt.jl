@@ -1326,7 +1326,8 @@ function _bmopf_variable_physical_scale(context, key)
         bus = _bmopf_component_bus(network, "load", _bmopf_index_id(index))
         scale = isnothing(bus) ? nothing : _bmopf_ac_voltage_scale(context, bus)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:voltage)
-    elseif family == :tap
+    elseif family in (:tap, :load_log_voltage_magnitude)
+        # A tap ratio and `log(|dV|/V_nom)` are ratios in every scaling policy.
         return (scale=1.0, quantity=:dimensionless)
     elseif family == :v_dc
         bus = _bmopf_index_bus(index)
@@ -1415,7 +1416,11 @@ function _bmopf_constraint_physical_scale(context, key)
         # Udc*Idc - (S_ac/S_dc)*Pac = 0.
         scale = _bmopf_dc_power_scale(context)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:power)
-    elseif family == :dc_converter_droop
+    # The droop hull rows `P_ac - a*U <= b` are in the same AC power
+    # coordinate as the droop law they relax.
+    elseif family in (:dc_converter_droop, :dc_converter_droop_hull_equality,
+                      :dc_converter_droop_hull_lower,
+                      :dc_converter_droop_hull_upper)
         bus = _bmopf_component_bus(
             network, "ibr", _bmopf_index_id(index); field="bus")
         scale = isnothing(bus) ? nothing : _bmopf_power_base(context, bus)
@@ -1424,7 +1429,8 @@ function _bmopf_constraint_physical_scale(context, key)
         scale = _bmopf_dc_power_scale(context)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:power)
     elseif family in (:dc_bus_voltage_ln_lower, :dc_bus_voltage_ln_upper,
-                      :dc_bus_voltage_ll_lower, :dc_bus_voltage_ll_upper)
+                      :dc_bus_voltage_ll_lower, :dc_bus_voltage_ll_upper,
+                      :dc_bus_voltage_ln_equality, :dc_bus_voltage_ll_equality)
         bus = _bmopf_index_bus(index)
         scale = isnothing(bus) ? nothing : _bmopf_dc_voltage_scale(context, bus)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:dc_voltage)
@@ -1513,6 +1519,16 @@ function _bmopf_constraint_physical_scale(context, key)
         bus = _bmopf_index_bus(index)
         scale = isnothing(bus) ? nothing : _bmopf_ac_voltage_scale(context, bus)
         return isnothing(scale) ? nothing : (scale=scale^2, quantity=:voltage_squared)
+    elseif family in (:load_impedance_current_real,
+                      :load_impedance_current_imag)
+        # Constant-impedance load law `I == Y*dV`, written in current.
+        bus = _bmopf_component_bus(network, "load", _bmopf_index_id(index))
+        scale = isnothing(bus) ? nothing : _bmopf_current_base(context, bus)
+        return isnothing(scale) ? nothing : (scale=scale, quantity=:current)
+    elseif family in (:load_log_voltage_definition, :transformer_tap_reciprocal)
+        # `|dV/ref|^2 == exp(2(l - l0))` and `n*(1/n) == 1` are written in
+        # ratios, so the residual has no physical unit in any scaling policy.
+        return (scale=1.0, quantity=:dimensionless)
     elseif family in (:load_power_real, :load_power_imag)
         bus = _bmopf_component_bus(network, "load", _bmopf_index_id(index))
         scale = isnothing(bus) ? nothing : _bmopf_power_base(context, bus)
@@ -1529,8 +1545,11 @@ function _bmopf_constraint_physical_scale(context, key)
         bus = _bmopf_component_bus(network, "load", _bmopf_index_id(index))
         scale = isnothing(bus) ? nothing : _bmopf_ac_voltage_scale(context, bus)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:voltage)
+    # BMOPFTools stamps a static minimum equal to its maximum as one
+    # `*_equality` row; it has the residual scale of the bound pair it replaces.
     elseif family in (:generator_p_lower, :generator_p_upper,
-                      :generator_q_lower, :generator_q_upper)
+                      :generator_q_lower, :generator_q_upper,
+                      :generator_p_equality, :generator_q_equality)
         bus = _bmopf_component_bus(network, "generator", _bmopf_index_id(index))
         scale = isnothing(bus) ? nothing : _bmopf_power_base(context, bus)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:power)
@@ -1542,7 +1561,12 @@ function _bmopf_constraint_physical_scale(context, key)
     elseif family in (:ibr_p_lower, :ibr_p_upper, :ibr_q_lower, :ibr_q_upper,
                       :ibr_power_factor, :ibr_p_volt_watt, :ibr_q_volt_var,
                       :ibr_power_link_p, :ibr_power_link_q,
-                      :ibr_dc_power_lower, :ibr_dc_power_upper)
+                      :ibr_dc_power_lower, :ibr_dc_power_upper,
+                      :ibr_p_equality, :ibr_q_equality, :ibr_dc_power_equality,
+                      # Minimum power factor: `P >= 0`, `Q == 0`, or the
+                      # wedge `+-pf*Q <= sin(phi)*P`, all in power.
+                      :ibr_minimum_pf_generation, :ibr_minimum_pf_equality,
+                      :ibr_minimum_pf_lower, :ibr_minimum_pf_upper)
         bus = _bmopf_component_bus(network, "ibr", _bmopf_index_id(index))
         scale = isnothing(bus) ? nothing : _bmopf_power_base(context, bus)
         return isnothing(scale) ? nothing : (scale=scale, quantity=:power)
@@ -5980,6 +6004,35 @@ function _bmopf_source_schema_warning_policy(field::AbstractString)
     return (impact = "unknown", status = "unclassified_drop", blocking = true)
 end
 
+"""
+Split a PowerIO warning into its diagnostic code and message. PowerIO 0.12
+writes `CODE: message` (for example `EMIT.BMOPF.FIELD_DROPPED: load d12: ...`);
+earlier releases wrote the message alone, which gets the code `uncoded`.
+"""
+function _bmopf_source_schema_warning_parts(raw_message)
+    text = strip(string(raw_message))
+    code_match = match(r"^([A-Z][A-Z0-9_]*(?:\.[A-Z0-9_]+)+):\s*(.*)$"s, text)
+    isnothing(code_match) && return ("uncoded", String(text))
+    return (String(code_match.captures[1]), String(code_match.captures[2]))
+end
+
+"""
+Return the component class a warning message names before its first colon
+(`load d12: ...` gives `load`, `voltage source source: ...` gives
+`voltage source`). A message about several elements has no such prefix and
+gives `multiple`.
+"""
+function _bmopf_source_schema_warning_scope(message::AbstractString)
+    prefix_match = match(r"^([^:`]+):", message)
+    isnothing(prefix_match) && return occursin('`', message) ? "multiple" : "unknown"
+    tokens = split(strip(prefix_match.captures[1]))
+    # A component prefix is a class and an identifier; a longer run of words
+    # before the colon is prose, not a prefix.
+    (isempty(tokens) || length(tokens) > 4) && return "unknown"
+    length(tokens) == 1 && return String(only(tokens))
+    return join(tokens[1:end-1], " ")
+end
+
 function _bmopf_source_schema_count_string(values::AbstractVector{<:AbstractString})
     counts = Dict{String,Int}()
     for value in values
@@ -6153,17 +6206,19 @@ function _bmopf_source_schema_report(
                                 get(behavior_contract, :load_voltage_behavior, Any[]))
     behavior_observations = behavior_observations isa AbstractVector ? behavior_observations : Any[]
 
+    codes = String[]
     fields = String[]
     scopes = String[]
     impacts = String[]
     statuses = String[]
     blocking = Bool[]
-    for message in warnings
+    for raw_message in warnings
+        code, message = _bmopf_source_schema_warning_parts(raw_message)
         field_match = match(r"`([^`]+)`", message)
         field = isnothing(field_match) ? "unknown" : String(field_match.captures[1])
-        scope_tokens = split(strip(message))
-        scope = isempty(scope_tokens) ? "unknown" : replace(String(first(scope_tokens)), ":" => "")
+        scope = _bmopf_source_schema_warning_scope(message)
         policy = _bmopf_source_schema_warning_policy(field)
+        push!(codes, code)
         push!(fields, field)
         push!(scopes, scope)
         push!(impacts, policy.impact)
@@ -6237,6 +6292,8 @@ function _bmopf_source_schema_report(
     report.metadata[:bmopf_source_schema_behavior_eligible_candidate_count] = string(
         get(behavior_contract, "eligible_candidate_count",
             get(behavior_contract, :eligible_candidate_count, 0)))
+    report.metadata[:bmopf_source_schema_warning_codes] = join(unique(codes), ",")
+    report.metadata[:bmopf_source_schema_warning_code_counts] = _bmopf_source_schema_count_string(codes)
     report.metadata[:bmopf_source_schema_warning_fields] = join(unique(fields), ",")
     report.metadata[:bmopf_source_schema_warning_scopes] = join(unique(scopes), ",")
     report.metadata[:bmopf_source_schema_warning_impacts] = join(unique(impacts), ",")
@@ -7976,6 +8033,17 @@ function _bmopf_terminal_complex_constitutive_map_report(context)
     return report
 end
 
+"""Return the error text when BMOPFTools refuses to build the passive Ybus, else `nothing`."""
+function _bmopf_passive_ybus_error(context)
+    try
+        BMOPFTools.ybus_passive(BMOPFTools.opf_network(context))
+        return nothing
+    catch exception
+        exception isa InterruptException && rethrow()
+        return sprint(showerror, exception)
+    end
+end
+
 """Build a real-block passive-network current map from BMOPFTools' public Ybus."""
 function _bmopf_build_passive_network_current_maps(context; basis::Symbol = :si)
     basis in (:si, :model, :pu) || throw(ArgumentError("basis must be :si, :model, or :pu"))
@@ -7983,7 +8051,8 @@ function _bmopf_build_passive_network_current_maps(context; basis::Symbol = :si)
     network = BMOPFTools.opf_network(context)
     ybus = try
         BMOPFTools.ybus_passive(network)
-    catch
+    catch exception
+        exception isa InterruptException && rethrow()
         return NLPDiagnostics.PortConstitutiveMap{Float64}[]
     end
     n = length(ybus.nodes)
@@ -8094,10 +8163,16 @@ function _bmopf_passive_network_current_map_report(context; basis::Symbol = :si)
             suggested_actions = ["Declare finite positive public voltage and current bases for every Ybus node, or request basis=:si and retain the unit conversion boundary."],
         ))
     else
+        ybus_error = _bmopf_passive_ybus_error(context)
+        unavailable_text = isnothing(ybus_error) ?
+            "BMOPFTools did not provide a nonempty passive Ybus map for this staged context" :
+            "BMOPFTools.ybus_passive rejected the network of this staged context: $ybus_error"
+        isnothing(ybus_error) ||
+            (report.metadata[:bmopf_passive_network_current_map_error] = ybus_error)
         typed_reason = NLPDiagnostics.unavailable_reason(
             (
                 available = false,
-                reason = "BMOPFTools did not provide a nonempty passive Ybus map for this staged context",
+                reason = unavailable_text,
             );
             code = :bmopf_passive_network_map_unavailable,
             category = :capability,
@@ -8110,9 +8185,11 @@ function _bmopf_passive_network_current_map_report(context; basis::Symbol = :si)
             domain = NLPDiagnostics.RepresentationalIssue,
             basis = NLPDiagnostics.StructuralProof,
             confidence = NLPDiagnostics.ConfidenceCertain,
-            observation = "BMOPFTools did not provide a nonempty passive Ybus map for this staged context.",
+            observation = unavailable_text * ".",
             why_it_matters = "No passive current-from-voltage conclusion is available; nonlinear device current laws remain outside this generic map.",
-            suggested_actions = ["Inspect the public network schema and model lifecycle before interpreting missing passive current evidence."],
+            suggested_actions = [isnothing(ybus_error) ?
+                "Inspect the public network schema and model lifecycle before interpreting missing passive current evidence." :
+                "Correct the network data BMOPFTools.ybus_passive rejected, then rebuild the staged context."],
         ))
     end
     return report
