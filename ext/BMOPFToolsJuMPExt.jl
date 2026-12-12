@@ -6026,7 +6026,9 @@ function _bmopf_source_schema_warning_scope(message::AbstractString)
     prefix_match = match(r"^([^:`]+):", message)
     isnothing(prefix_match) && return occursin('`', message) ? "multiple" : "unknown"
     tokens = split(strip(prefix_match.captures[1]))
-    isempty(tokens) && return "unknown"
+    # A component prefix is a class and an identifier; a longer run of words
+    # before the colon is prose, not a prefix.
+    (isempty(tokens) || length(tokens) > 4) && return "unknown"
     length(tokens) == 1 && return String(only(tokens))
     return join(tokens[1:end-1], " ")
 end

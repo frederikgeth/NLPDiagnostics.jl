@@ -67,8 +67,16 @@ function _has_intermediate_optimizer_layer(model::JuMP.Model)
         return false
     end
     current = JuMP.backend(model)
-    current isa JuMP.MOI.Utilities.CachingOptimizer && (current = current.optimizer)
-    current isa JuMP.MOI.Bridges.LazyBridgeOptimizer && (current = current.model)
+    # Unwrap JuMP's own cache and bridge layers, however they are nested.
+    while true
+        if current isa JuMP.MOI.Utilities.CachingOptimizer
+            current = current.optimizer
+        elseif current isa JuMP.MOI.Bridges.LazyBridgeOptimizer
+            current = current.model
+        else
+            break
+        end
+    end
     return current !== solver
 end
 
